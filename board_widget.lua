@@ -102,7 +102,10 @@ function TsumegoBoardWidget:paintTo(bb, x, y)
     bb:paintRect(x, y, self.w, self.h, C_BG)
 
     local board, crop, N = self.board, self.crop, self.board.N
-    local edge_w = math.max(2, math.floor(self.cell / 16))
+    -- Display setting: thick grid lines (game_display.lua, loaded by the screen).
+    local lw     = require("game_display").lineWidth
+    local edge_w = lw(math.max(2, math.floor(self.cell / 16)))
+    local thin   = lw(1)
 
     -- Shade the board outside the problem's frame, one cell per point.
     for r = crop.top, crop.bottom do
@@ -125,7 +128,7 @@ function TsumegoBoardWidget:paintTo(bb, x, y)
         local _, py = self:_toXY(r, crop.left)
         local x0 = (crop.left == 1) and self.margin or 0
         local x1 = (crop.right == N) and select(1, self:_toXY(r, crop.right)) or (self.w - 1)
-        local th = (r == 1 or r == N) and edge_w or 1
+        local th = (r == 1 or r == N) and edge_w or thin
         bb:paintRect(x + x0, y + py - math.floor(th / 2), x1 - x0 + 1, th, C_LINE)
     end
     for c = crop.left, crop.right do
@@ -133,7 +136,7 @@ function TsumegoBoardWidget:paintTo(bb, x, y)
         local y0 = (crop.top == 1) and self.margin or 0
         local _, by = self:_toXY(crop.bottom, c)
         local y1 = (crop.bottom == N) and by or (self.h - 1)
-        local th = (c == 1 or c == N) and edge_w or 1
+        local th = (c == 1 or c == N) and edge_w or thin
         bb:paintRect(x + px - math.floor(th / 2), y + y0, th, y1 - y0 + 1, C_LINE)
     end
 
