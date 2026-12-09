@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.0] - 2026-12-09
+
+### Added
+- Daily Challenge (menu, and the Dashboard's daily rotation): the same
+  problem for everyone today, from the whole bank. Chosen again later in the
+  day, it comes back as you left it, also after other problems in between;
+  solving it without help ticks the Dashboard's Daily Challenge.
+- Records (menu → Records): problems solved, best time per difficulty and
+  the streak of days with a problem solved, without a hint or the solution.
+
+### Changed
+- Picks up game-common 1.24.0: the shared Display setting (larger text,
+  thicker grid lines, landscape controls on the left), Records and Daily
+  Challenge solves, board zoom where cells are small.
+
+
 ## [1.1.10] - 2026-12-09
 
 ### Changed

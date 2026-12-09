@@ -17,7 +17,9 @@ local VerticalSpan    = require("ui/widget/verticalspan")
 local _               = require("i18n")
 local T               = require("ffi/util").template
 
-local MenuHelper = require("menu_helper")
+local DailySeed   = require("daily_seed")
+local MenuHelper  = require("menu_helper")
+local PuzzleStats = require("puzzle_stats")
 local ScreenBase = require("screen_base")
 local Timer      = require("timer")
 
@@ -43,6 +45,8 @@ Hint marks a correct move with a square; tap Hint again to play it. Show solutio
 
 A problem counts as solved when you solve it without hints or the solution. Problems are grouped by the number of Black moves the main line needs: Easy 1, Medium 2, Hard 3 or more.
 
+Daily Challenge (menu): the same problem for everyone today, from any level. Choose it again later today to go back to it as you left it.
+
 Every problem was generated and proven by an exhaustive life-and-death search, whatever the outcome of any ko or seki.
 ]])
 
@@ -64,6 +68,8 @@ Astuce marque un coup correct d'un carré ; touchez Astuce une seconde fois pour
 
 Un problème compte comme résolu si vous le résolvez sans astuce ni solution. Les problèmes sont classés par le nombre de coups noirs de la variante principale : Facile 1, Moyen 2, Difficile 3 ou plus.
 
+Défi du jour (menu) : le même problème pour tout le monde aujourd'hui, de n'importe quel niveau. Choisissez-le de nouveau plus tard dans la journée pour le retrouver tel que vous l'avez laissé.
+
 Chaque problème a été généré et prouvé par une recherche exhaustive de vie et de mort, quelle que soit l'issue d'un ko ou d'un seki.
 ]]
 
@@ -83,6 +89,8 @@ function TsumegoScreen:init()
     if problem then self.level = Bank.levelOf(problem) end
     problem = problem or Bank.nextUnsolved(self.level, nil, self.solved)
     self:_setProblem(problem, state)
+    self.daily = problem and type(state) == "table" and state.id == problem.id
+        and tonumber(state.daily) or nil
     ScreenBase.init(self)
 end
 
@@ -103,6 +111,7 @@ function TsumegoScreen:serializeState()
     local data = self.board:serialize()
     data.assisted = self.board.assisted
     data.timer = self.timer:serialize()
+    data.daily = self.daily
     return data
 end
 
@@ -113,6 +122,22 @@ end
 function TsumegoScreen:_rebuild()
     self:buildLayout()
     UIManager:setDirty(self, function() return "ui", self.dimen end)
+end
+
+-- Records (game-common's puzzle_stats.lua): a problem solved without a
+-- hint or the solution (the board keeps both through a save), its time on
+-- the screen's timer, by level; today's problem is the Daily Challenge.
+local LEVEL_IDS = { "easy", "medium", "hard" }
+
+function TsumegoScreen:solveRecord()
+    local b = self.board
+    if b.status ~= "solved" then return nil end
+    return {
+        size     = "",
+        level    = LEVEL_IDS[Bank.levelOf(b.problem)] or "",
+        daily    = self.daily and PuzzleStats.dayOfSeed(self.daily) or false,
+        assisted = (b.assisted or b:getHintsUsed() > 0) and true or false,
+    }
 end
 
 function TsumegoScreen:isRoundOver()
@@ -134,6 +159,7 @@ end
 function TsumegoScreen:buildLayout()
     local title_bar = self:buildTitleBar(_("Tsumego"), function()
         return {
+            self:makeDailyButtonConfig(),
             { text = T(_("Difficulty: %1"), LEVEL_LABELS[self.level]),
               callback = function() self:openLevelMenu() end },
             { text = self.board:isShowingSolution() and _("Hide solution") or _("Show solution"),
@@ -260,7 +286,10 @@ end
 
 function TsumegoScreen:_goTo(problem)
     if not problem then return end
+    self:_stashDaily()
+    self.daily = nil
     self.hint_cell = nil
+    self:newPuzzle() -- records: a new problem
     self:_setProblem(problem)
     self:_save()
     self:_rebuild()
@@ -312,6 +341,57 @@ function TsumegoScreen:describeHintStep(step, level)
         return _("A correct move is marked. Tap Hint to play it.")
     end
     return _("Played the hinted move.")
+end
+
+-- ---------------------------------------------------------------------------
+-- Daily Challenge
+--
+-- One problem for everyone today, from the whole bank (DailySeed.pick: one
+-- after the other from day to day, the same on every device), whatever
+-- level the player is on. Today's problem, once started, keeps its moves:
+-- chosen again while on screen, it stays; put aside for another problem, it
+-- is kept in "daily_state" and comes back as it was left.
+-- ---------------------------------------------------------------------------
+
+local DAILY_SLOT = "daily_state"
+
+-- Today's problem of the bank.
+function TsumegoScreen:dailyProblem(day)
+    local plugin = self.plugin
+    local key = plugin.getPluginId and plugin:getPluginId() or plugin.name or "tsumego"
+    return DailySeed.pick(key, Bank.all(), day)
+end
+
+-- The problem on screen is about to be replaced: today's daily is kept.
+function TsumegoScreen:_stashDaily()
+    if self.daily and self.daily == DailySeed.today() then
+        self.plugin:saveSetting(DAILY_SLOT, self:serializeState())
+    end
+end
+
+function TsumegoScreen:onDailyGame()
+    local today = DailySeed.today()
+    if self.daily == today then
+        self:updateStatus()
+        return
+    end
+    self:_stashDaily()
+    local problem = self:dailyProblem(today)
+    if not problem then return end
+    local saved = self.plugin:getSetting(DAILY_SLOT)
+    if not (type(saved) == "table" and tonumber(saved.daily) == today and saved.id == problem.id) then
+        saved = nil
+    end
+    self.plugin:saveSetting(DAILY_SLOT, nil)
+    self.hint_cell = nil
+    -- Records: another problem (a resumed one is looked at afresh, so a
+    -- daily already counted is not counted again).
+    self:newPuzzle()
+    self:_setProblem(problem, saved)
+    self.daily = today
+    self.level = Bank.levelOf(problem)
+    self:_save()
+    self:_rebuild()
 end
 
 -- ---------------------------------------------------------------------------
@@ -370,8 +450,9 @@ function TsumegoScreen:updateStatus(msg)
         else
             local pos, total = Bank.position(self.level, board.problem)
             status = self:joinStatus(
+                self.daily and _("Daily Challenge") or nil,
                 LEVEL_LABELS[self.level],
-                T("%1/%2", pos, total),
+                not self.daily and T("%1/%2", pos, total) or nil,
                 kill and _("Black to kill") or _("Black to live"),
                 self.solved[Bank.key(board.problem)] and _("Solved before") or nil)
         end
